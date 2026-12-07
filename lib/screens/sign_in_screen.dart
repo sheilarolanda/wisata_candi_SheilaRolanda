@@ -1,8 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'package:wisata_candi/providers/auth_provider.dart';
-import 'package:wisata_candi/screens/sign_up_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:encrypt/encrypt.dart' as encrypt;
 
 class SignInScreen extends StatefulWidget {
   const SignInScreen({super.key});
@@ -15,14 +14,88 @@ class _SignInScreenState extends State<SignInScreen> {
   final TextEditingController _usernameController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
 
-  final String _errorText = '';
+  String _errorText = '';
+  bool _isSignedIn = false;
   bool _obscurePassword = true;
 
-  void _signIn() {
-    final name = _usernameController.text.trim();
-    if (name.isEmpty) return;
-    context.read<AuthProvider>().signIn(name);
-    Navigator.pop(context);
+  Future _retrieveAndDecryptDataFromPrefs(
+    SharedPreferences prefs,
+  ) async {
+    final encryptedUsername = prefs.getString('username') ?? '';
+    final encryptedPassword = prefs.getString('password') ?? '';
+    final keyString = prefs.getString('key') ?? '';
+    final ivString = prefs.getString('iv') ?? '';
+
+    if (encryptedUsername.isEmpty ||
+        encryptedPassword.isEmpty ||
+        keyString.isEmpty ||
+        ivString.isEmpty) {
+      return {};
+    }
+
+    final encrypt.Key key = encrypt.Key.fromBase64(keyString);
+    final iv = encrypt.IV.fromBase64(ivString);
+
+    final encrypter = encrypt.Encrypter(encrypt.AES(key));
+    final decryptedUsername = encrypter.decrypt64(encryptedUsername, iv: iv);
+    final decryptedPassword = encrypter.decrypt64(encryptedPassword, iv: iv);
+
+    return {'username': decryptedUsername, 'password': decryptedPassword};
+  }
+
+  void _signIn() async {
+    try {
+      final String username = _usernameController.text;
+      final String password = _passwordController.text;
+
+      if (username.isNotEmpty && password.isNotEmpty) {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        final data = await _retrieveAndDecryptDataFromPrefs(prefs);
+
+        if (data.isNotEmpty) {
+          final decryptedUsername = data['username'];
+          final decryptedPassword = data['password'];
+
+          if (username == decryptedUsername && password == decryptedPassword) {
+            setState(() {
+              _errorText = '';
+              _isSignedIn = true;
+              prefs.setBool('isSignedIn', true);
+            });
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              Navigator.of(context).popUntil((route) => route.isFirst);
+            });
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              Navigator.pushReplacementNamed(context, '/');
+            });
+          } else {
+            setState(() {
+              _errorText = 'Nama pengguna atau kata sandi salah.';
+            });
+          }
+        } else {
+          setState(() {
+            _errorText =
+                'Pengguna belum terdaftar. Silakan daftar terlebih dahulu.';
+          });
+        }
+      } else {
+        setState(() {
+          _errorText = 'Nama pengguna dan kata sandi harus diisi.';
+        });
+      }
+    } catch (e) {
+      setState(() {
+        _errorText = 'Terjadi kesalahan: $e';
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _usernameController.dispose();
+    _passwordController.dispose();
+    super.dispose();
   }
 
   @override
@@ -59,7 +132,9 @@ class _SignInScreenState extends State<SignInScreen> {
                           });
                         },
                         icon: Icon(
-                          _obscurePassword ? Icons.visibility_off : Icons.visibility,
+                          _obscurePassword
+                              ? Icons.visibility_off
+                              : Icons.visibility,
                         ),
                       ),
                     ),
@@ -74,22 +149,21 @@ class _SignInScreenState extends State<SignInScreen> {
                   RichText(
                     text: TextSpan(
                       text: 'Belum punya akun? ',
-                      style: const TextStyle(fontSize: 16, color: Colors.deepPurple),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        color: Colors.deepPurple,
+                      ),
                       children: [
                         TextSpan(
                           text: 'Daftar di sini.',
                           style: const TextStyle(
                             color: Colors.blue,
                             decoration: TextDecoration.underline,
+                            fontSize: 16,
                           ),
                           recognizer: TapGestureRecognizer()
                             ..onTap = () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => const SignUpScreen(),
-                                ),
-                              );
+                              Navigator.pushNamed(context, '/signup');
                             },
                         ),
                       ],
